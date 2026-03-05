@@ -324,6 +324,101 @@ function cmdSessions(args) {
   }
 }
 
+function cmdForensic(args) {
+  const { start, end } = parseDateRange(args[0] || 'today', args[1]);
+  const appFilter = args.find(a => a.startsWith('app:'));
+  const termFilter = args.find(a => a.startsWith('find:'));
+  const sessions = getSessionsInRange(start, end);
+
+  const filterApp = appFilter ? appFilter.slice(4).toLowerCase() : null;
+  const filterTerm = termFilter ? termFilter.slice(5).toLowerCase() : null;
+
+  console.log(`FORENSIC: ${start} → ${end} | ${sessions.length} sessions`);
+  if (filterApp) console.log(`  App filter: ${filterApp}`);
+  if (filterTerm) console.log(`  Text filter: ${filterTerm}`);
+  console.log('');
+
+  let curDate = '';
+  let prevOCR = '';
+  let frameCount = 0;
+  let dedupSkips = 0;
+
+  for (const s of sessions) {
+    const files = getSessionFiles(s);
+    if (!files.length) continue;
+
+    const dir = path.join(STILLS_DIR, s);
+    const meta = extractMeta(path.join(dir, files[0]));
+
+    // App filter: skip sessions that don't match
+    if (filterApp && (!meta.app || !meta.app.toLowerCase().includes(filterApp))) continue;
+
+    const date = s.slice(8, 18);
+    if (date !== curDate) {
+      console.log(`\n=== ${date} ===`);
+      curDate = date;
+    }
+
+    const t1 = fileTime(files[0]);
+    const t2 = files.length > 1 ? fileTime(files[files.length - 1]) : t1;
+    console.log(`\n--- ${t1}–${t2} | ${meta.app || '?'} — ${meta.window || ''} | ${files.length} frames ---`);
+
+    for (let i = 0; i < files.length; i++) {
+      const fp = path.join(dir, files[i]);
+      try {
+        const content = fs.readFileSync(fp, 'utf8');
+
+        // Text filter: skip frames that don't contain the term
+        if (filterTerm && !content.toLowerCase().includes(filterTerm)) continue;
+
+        // Extract OCR
+        const ocrIdx = content.indexOf('# OCR');
+        const ocr = ocrIdx !== -1 ? content.slice(ocrIdx + 6).trim() : '';
+
+        // Dedup consecutive identical screens
+        if (ocr === prevOCR) {
+          dedupSkips++;
+          continue;
+        }
+        prevOCR = ocr;
+
+        // Extract layout map
+        const layoutIdx = content.indexOf('# Layout Map');
+        const ocrStart = content.indexOf('# OCR');
+        let layout = '';
+        if (layoutIdx !== -1 && ocrStart !== -1) {
+          layout = content.slice(layoutIdx + 13, ocrStart).trim();
+        }
+
+        // Extract per-frame metadata
+        const fMeta = {};
+        const fAppMatch = content.match(/^app:\s*(.+)$/m);
+        const fWinMatch = content.match(/^window_title_norm:\s*(.+)$/m);
+        const fUrlMatch = content.match(/^url:\s*(.+)$/m);
+        if (fAppMatch) fMeta.app = fAppMatch[1].trim();
+        if (fWinMatch) fMeta.window = fWinMatch[1].trim();
+        if (fUrlMatch && fUrlMatch[1].trim() !== 'unknown') fMeta.url = fUrlMatch[1].trim();
+
+        console.log(`\n[${fileTime(files[i])}] ${fMeta.app || ''} — ${fMeta.window || ''}`);
+        if (fMeta.url) console.log(`  URL: ${fMeta.url}`);
+        if (layout) {
+          // Show only CONTENT and HEADER blocks for conciseness
+          const blocks = layout.split('\n').filter(l =>
+            l.startsWith('[CONTENT]') || l.startsWith('[HEADER]') || l.startsWith('[SIDEBAR]')
+          );
+          if (blocks.length) console.log(`  Layout: ${blocks.length} blocks`);
+        }
+        if (ocr) console.log(ocr);
+
+        frameCount++;
+      } catch {}
+    }
+  }
+
+  console.log(`\n--- FORENSIC SUMMARY ---`);
+  console.log(`Frames shown: ${frameCount} | Dedup skipped: ${dedupSkips}`);
+}
+
 function cmdRaw(args) {
   const pattern = args[0];
   const maxFiles = parseInt(args[1]) || 30;
@@ -365,6 +460,7 @@ switch (cmd) {
   case 'deep':     cmdDeep(args); break;
   case 'sessions': cmdSessions(args); break;
   case 'raw':      cmdRaw(args); break;
+  case 'forensic': cmdForensic(args); break;
   default:
     console.log(`familiar-extract — Screen history extraction engine
 
@@ -375,6 +471,8 @@ Commands:
   deep     [today|yesterday|date] [end] [N]  Sampled OCR (every Nth capture)
   sessions [today|yesterday|date] [end]      List session folders
   raw      <session_pattern> [max_files]     Full session content
+  forensic [today|yesterday|date] [end] [app:<name>] [find:<term>]
+                                            Every frame, deduped, with layout
 
 Date ranges:
   7           Last 7 days (default)

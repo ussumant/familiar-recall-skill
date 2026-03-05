@@ -34,6 +34,8 @@
 | "what was I working on at 2pm yesterday" | `timeline yesterday` → find 14:xx sessions → `raw <session>` |
 | "how much time on Cursor this week" | `apps 7` → extract Cursor line |
 | "find when I used Amplitude" | `search Amplitude 14` |
+| "how did I debug that bug?" | `forensic yesterday app:Cursor find:error` |
+| "what exactly happened in Figma at 2pm" | `forensic 2026-03-04 app:Figma` |
 
 ### Command Details
 
@@ -67,6 +69,15 @@
 - Pattern matching: pass any substring of the session name (e.g., "2026-03-04T14")
 - Default: 30 files max. Increase for longer sessions.
 - Use for deep investigation of specific time periods
+
+**`forensic [range] [end] [app:<name>] [find:<term>]`** — Every frame, deduped, with layout
+- Reads EVERY capture (not sampled) — the frame-by-frame reconstruction tool
+- Deduplicates consecutive identical screens automatically
+- Optional `app:` filter to focus on specific apps (e.g., `app:Cursor`, `app:Figma`)
+- Optional `find:` filter to only show frames containing a search term (e.g., `find:error`)
+- Shows per-frame metadata (app, window, URL) and layout block counts
+- Best for: "how did I solve that bug?", "reconstruct my debugging session", "what sequence of steps did I take?"
+- This is the `/familiar` skill's power, wrapped in a single command (no permission spam)
 
 ### Date Range Syntax
 
